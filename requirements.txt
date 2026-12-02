@@ -1,0 +1,8 @@
+torch
+pandas
+numpy
+transformers
+accelerator
+triton
+xformers
+datasets
