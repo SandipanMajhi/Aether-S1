@@ -4,12 +4,12 @@ from transformers.configuration_utils import PretrainedConfig
 
 
 class SlimLinearConfig(PretrainedConfig):
-    model_type = "slim_linear"
+    model_type = "slim_looped_linear"
     keys_to_ignore_at_inference = ["past_key_values"]
 
     def __init__(
         self,
-        model_type="slim_linear",
+        model_type="slim_looped_linear",
         vocab_size=32000,
         hidden_size=1792,
         head_dim=None,
@@ -34,12 +34,14 @@ class SlimLinearConfig(PretrainedConfig):
         v_head_dim: Optional[int] = None,
         mla_use_nope: Optional[bool] = False,
         mla_use_output_gate: Optional[bool] = False,
+        is_shared_mla : bool = False,
         linear_attn_config: Optional[dict] = None,
         attn_res_block_size: Optional[int] = None,
         latent_moe_use_norm: bool = False,
         activation_situ_beta: Optional[float] = None,
         activation_situ_linear_beta: Optional[float] = None,
         max_position_embeddings: int = 2048,
+        looped_linear_config : dict = None,
         **kwargs,
     ):
         self.model_type = model_type
@@ -71,12 +73,16 @@ class SlimLinearConfig(PretrainedConfig):
         self.v_head_dim = v_head_dim
         self.mla_use_nope = mla_use_nope
         self.mla_use_output_gate = mla_use_output_gate
+        self.is_shared_mla = is_shared_mla
 
         self.attn_res_block_size = attn_res_block_size
         self.latent_moe_use_norm = latent_moe_use_norm
         self.activation_situ_beta = activation_situ_beta
         self.activation_situ_linear_beta = activation_situ_linear_beta
         self.max_position_embeddings = max_position_embeddings
+
+        #### looped linear config ####
+        self.looped_linear_config = looped_linear_config
 
         if linear_attn_config is not None:
             assert linear_attn_config["kda_layers"] is not None
@@ -102,6 +108,13 @@ class SlimLinearConfig(PretrainedConfig):
             or self.mla_use_nope is True
         )
 
+
+    def is_full_attn(self, layer_idx : int):
+        if layer_idx in self.linear_attn_config["full_attn_layers"]:
+            return True
+        return False
+
+
     @property
     def is_moe(self):
         return self.num_experts is not None
@@ -120,5 +133,5 @@ class SlimLinearConfig(PretrainedConfig):
     def is_kda_layer(self, layer_idx: int):
         return (
             self.linear_attn_config is not None
-            and (layer_idx + 1) in self.linear_attn_config["kda_layers"]
+            and (layer_idx) in self.linear_attn_config["kda_layers"]
         )

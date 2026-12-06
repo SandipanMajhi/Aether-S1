@@ -1,4 +1,4 @@
-torch
+torch==2.9.0
 pandas
 numpy
 transformers
@@ -6,3 +6,4 @@ accelerator
 triton
 xformers
 datasets
+flash-linear-attention

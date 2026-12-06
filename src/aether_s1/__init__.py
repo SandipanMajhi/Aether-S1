@@ -1,0 +1,2 @@
+from aether_s1.modelling_utils.configuration_slimfm import SlimLinearConfig
+from aether_s1.modelling_utils.modelling_slimL1 import SlimL1ForCausalLM

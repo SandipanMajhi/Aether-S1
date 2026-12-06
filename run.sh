@@ -1,0 +1,1 @@
+CUDA_VISIBLE_DEVICES=1 python src/aether_s1/main.py > model_definitions.log

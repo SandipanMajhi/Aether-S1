@@ -1,0 +1,22 @@
+{
+  "backend": "tokenizers",
+  "tokenizer_class": "NandiEncoderTokenizer",
+  "auto_map": {
+    "AutoTokenizer": [
+      "tokenization_nandi_encoder.NandiEncoderTokenizer",
+      null
+    ]
+  },
+  "bos_token": "<|endoftext|>",
+  "bos_token_id": 0,
+  "eos_token": "<|endoftext|>",
+  "eos_token_id": 0,
+  "unk_token": "<|endoftext|>",
+  "pad_token": "<|pad|>",
+  "pad_token_id": 3,
+  "mask_token": "<|mask|>",
+  "mask_token_id": 4,
+  "add_bos_token": true,
+  "add_eos_token": false,
+  "model_max_length": 32768
+}

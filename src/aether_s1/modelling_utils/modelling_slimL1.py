@@ -1,6 +1,6 @@
 import math
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import torch
 import torch.nn.functional as F
@@ -18,7 +18,11 @@ from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS, PreTrainedModel
 from transformers.processing_utils import Unpack
 from transformers.pytorch_utils import ALL_LAYERNORM_LAYERS
 from transformers.utils import TransformersKwargs, auto_docstring, can_return_tuple, logging
-from transformers.utils.generic import OutputRecorder, check_model_inputs
+from transformers.utils.generic import check_model_inputs
+from transformers.utils.output_capturing import (
+    OutputRecorder,
+    capture_outputs,
+)
 from transformers.integrations import use_kernel_forward_from_hub
 from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS, dynamic_rope_update
 
@@ -477,6 +481,7 @@ class SlimMLAAttention(nn.Module):
         attention_mask: torch.Tensor | None = None,
         position_ids: torch.LongTensor | None = None,
         past_key_values: Cache | None = None,
+        layer_idx : int | None = None,
         **kwargs,
     ) -> tuple[torch.Tensor, torch.Tensor | None, tuple[torch.Tensor] | None]:
         batch_size, seq_length = hidden_states.shape[:-1]
@@ -509,8 +514,15 @@ class SlimMLAAttention(nn.Module):
         key_states = torch.cat((k_pass, k_rot), dim=-1)
 
         if past_key_values is not None:
-            key_states, value_states = past_key_values.update(
-                key_states, value_states, self.layer_idx)
+            if self.layer_idx:
+                key_states, value_states = past_key_values.update(
+                    key_states, value_states, self.layer_idx)
+            elif layer_idx:
+                key_states, value_states = past_key_values.update(
+                    key_states, value_states, layer_idx
+                )
+            else:
+                raise NotImplementedError("layer_idx and self.layer_idx in SlimMLAAttention are both None")
 
         if self.config._attn_implementation == "flash_attention_2" and self.q_head_dim != self.v_head_dim:
             value_states = F.pad(
@@ -761,8 +773,10 @@ class SlimDeltaAttention(nn.Module):
         self.head_k_dim = self.head_dim
         self.num_k_heads = self.num_heads
 
-        self.spike_ratio = 0.5
+        ### Spike Specific Cases ###
+        self.branch_heads = self.num_heads // 2
         self.layer_idx = layer_idx
+        self.spike_norm = SlimRMSNorm(self.hidden_size)
 
         assert self.mode in [
             'chunk', 'fused_recurrent'], f"Not supported mode `{self.mode}`."
@@ -817,7 +831,9 @@ class SlimDeltaAttention(nn.Module):
 
 
     def spiked_transform(self, x : torch.Tensor):
-        pass
+        x = self.spike_norm(x)
+        gate = F.silu(x)
+        return x * gate
 
 
     def forward(
@@ -879,6 +895,16 @@ class SlimDeltaAttention(nn.Module):
             output_final_state=use_cache,
             cu_seqlens=cu_seqlens,
         )
+
+        q_normal = q[:, :, :self.branch_heads]
+        q_spiked = self.spiked_transform(q[:, :, self.branch_heads:])
+
+        k_normal = k[:, :, :self.branch_heads]
+        k_spiked = self.spiked_transform(k[:, :, self.branch_heads:])
+
+        q = torch.cat([q_normal, q_spiked], dim = 2)
+        k = torch.cat([k_normal, k_spiked], dim = 2)
+
         g = self.f_b_proj(self.f_a_proj(hidden_states))
         g = rearrange(g, '... (h d) -> ... h d', d=self.head_dim)
         beta = self.b_proj(hidden_states).float()
@@ -894,8 +920,8 @@ class SlimDeltaAttention(nn.Module):
                 v=v,
                 g=g,
                 beta=beta,
-                A_log=self.A_log,
-                dt_bias=self.dt_bias,
+                A_log=self.A_log.to(torch.float32),
+                dt_bias=self.dt_bias.to(torch.float32),
                 initial_state=recurrent_state,
                 output_final_state=True,
                 use_qk_l2norm_in_kernel=True,
@@ -913,8 +939,8 @@ class SlimDeltaAttention(nn.Module):
                 v=v,
                 g=g,
                 beta=beta,
-                A_log=self.A_log,
-                dt_bias=self.dt_bias,
+                A_log=self.A_log.to(torch.float32),
+                dt_bias=self.dt_bias.to(torch.float32),
                 initial_state=recurrent_state,
                 output_final_state=True,
                 use_qk_l2norm_in_kernel=True,
@@ -1134,7 +1160,34 @@ class KimiDeltaAttention(nn.Module):
         return o
 
 
-class SharedAttentionLayer(nn.Module):
+class SingleSharedAttentionLayer(nn.Module):
+    def __init__(self, config : SlimLinearConfig, layer_idx : int):
+        super().__init__()
+        self.self_attn = SlimMLAAttention(config, layer_idx = None)
+
+    def forward(self,
+                hidden_states: torch.Tensor,
+                attention_mask: torch.Tensor | None = None,
+                position_ids: torch.LongTensor | None = None,
+                past_key_values: tuple[torch.Tensor] | None = None,
+                output_attentions: bool | None = False,
+                use_cache: bool | None = False,
+                layer_idx : int | None = None,
+                **kwargs: Unpack[FlashAttentionKwargs],):
+
+        outputs = self.self_attn(hidden_states = hidden_states,
+                                    attention_mask = attention_mask,
+                                    position_ids = position_ids,
+                                    past_key_values = past_key_values,
+                                    output_attentions = output_attentions,
+                                    use_cache = use_cache,
+                                    layer_idx = layer_idx,
+                                    **kwargs)
+
+        return outputs
+
+
+class DualSharedAttentionLayer(nn.Module):
     def __init__(self, config : SlimLinearConfig, layer_idx : int = None):
         self.self_attn_1 = SlimMLAAttention(config = config, layer_idx = None)
         self.self_attn_2 = SlimMLAAttention(config = config, layer_idx = None)
@@ -1148,6 +1201,7 @@ class SharedAttentionLayer(nn.Module):
                 past_key_values: tuple[torch.Tensor] | None = None,
                 output_attentions: bool | None = False,
                 use_cache: bool | None = False,
+                layer_idx : int | None = None,
                 **kwargs: Unpack[FlashAttentionKwargs],):
 
         if self.current_shared_idx % 2 == 0:
@@ -1158,6 +1212,7 @@ class SharedAttentionLayer(nn.Module):
                                     past_key_values = past_key_values,
                                     output_attentions = output_attentions,
                                     use_cache = use_cache,
+                                    layer_idx = layer_idx,
                                     **kwargs)
 
         else:
@@ -1168,6 +1223,7 @@ class SharedAttentionLayer(nn.Module):
                                         past_key_values = past_key_values,
                                         output_attentions = output_attentions,
                                         use_cache = use_cache,
+                                        layer_idx = layer_idx,
                                         **kwargs)
 
 
@@ -1178,16 +1234,26 @@ class SharedAttentionLayer(nn.Module):
 
 
 class SlimDecoderLayer(nn.Module):
-    def __init__(self, config: SlimLinearConfig, layer_idx: int, shared_attention_layer : SharedAttentionLayer):
+    def __init__(self, config: SlimLinearConfig, layer_idx: int, shared_attention_layer : Union[DualSharedAttentionLayer, SingleSharedAttentionLayer]):
         super().__init__()
         self.hidden_size = config.hidden_size
         self.config = config
         self.layer_idx = layer_idx
+
+        # print(f"Layer idx = {layer_idx} = SlimDelta = {config.is_kda_layer(layer_idx)}", flush = True)
+        # print(f"Layer idx = {layer_idx} = Full Attention {config.is_full_attn(layer_idx)}", flush = True)
+        # print(f"layer idx = {layer_idx} = Shared MLA {config.is_shared_mla}", flush = True)
+        # print(f"layer idx = {layer_idx} = MLA {config.is_mla}", flush = True)
+
+
         if config.is_kda_layer(layer_idx):
             self.is_linear_attn = True
-            self.self_attn = KimiDeltaAttention(
+            self.self_attn = SlimDeltaAttention(
                 config=config, layer_idx=layer_idx)
-        elif config.is_mla:
+        elif config.is_full_attn(layer_idx) and config.is_mla and config.is_shared_mla:
+            self.is_linear_attn = False
+            self.self_attn = shared_attention_layer
+        elif config.is_full_attn(layer_idx) and config.is_mla:
             self.is_linear_attn = False
             self.self_attn = SlimMLAAttention(
                 config=config, layer_idx=layer_idx)
@@ -1228,7 +1294,7 @@ class SlimDecoderLayer(nn.Module):
             return self._forward_attn_residual(
                 hidden_states, attention_mask, position_ids,
                 past_key_values, output_attentions, use_cache,
-                block_residual, **kwargs)
+                block_residual, self.layer_idx, **kwargs)
 
         residual = hidden_states
 
@@ -1243,6 +1309,7 @@ class SlimDecoderLayer(nn.Module):
                 past_key_values=past_key_values,
                 output_attentions=output_attentions,
                 use_cache=use_cache,
+                layer_idx = self.layer_idx,
                 **kwargs,
             )
         else:
@@ -1273,6 +1340,7 @@ class SlimDecoderLayer(nn.Module):
         output_attentions: bool | None = False,
         use_cache: bool | None = False,
         block_residual: torch.Tensor | None = None,
+        layer_idx : int | None = None,
         **kwargs: Unpack[FlashAttentionKwargs],
     ):
         batch_size, seq_len, hidden_size = hidden_states.shape
@@ -1293,7 +1361,7 @@ class SlimDecoderLayer(nn.Module):
 
         hidden_states = self.input_layernorm(hidden_states)
 
-        # Self Attention
+        # Self Attention #
         if self.is_linear_attn is False:
             hidden_states = self.self_attn(
                 hidden_states=hidden_states,
@@ -1302,6 +1370,7 @@ class SlimDecoderLayer(nn.Module):
                 past_key_values=past_key_values,
                 output_attentions=output_attentions,
                 use_cache=use_cache,
+                layer_idx = layer_idx,
                 **kwargs,
             )
         else:
@@ -1361,7 +1430,7 @@ class SlimPreTrainedModel(PreTrainedModel):
     supports_gradient_checkpointing = True
     _no_split_modules = ["SlimDecoderLayer"]
     _skip_keys_device_placement = "past_key_values"
-    _supports_flash_attn_2 = True
+    _supports_flash_attn = True
     _can_record_outputs = {
         "hidden_states": SlimDecoderLayer,
         "attentions": SlimMLAAttention,
@@ -1379,6 +1448,204 @@ class SlimPreTrainedModel(PreTrainedModel):
             if module.padding_idx is not None:
                 module.weight.data[module.padding_idx].zero_()
 
+
+
+class SlimLoopedLinearModel(SlimPreTrainedModel):
+    def __init__(self, config : SlimLinearConfig):
+        super().__init__(config)
+        self.padding_idx = config.pad_token_id
+        self.vocab_size = config.vocab_size
+
+        ###################### Looped Config #######################
+        ############################################################
+        self.prelude = config.looped_linear_config["prelude_layers"]
+        self.looped = config.looped_linear_config["looped_layers"]
+        self.generation = config.looped_linear_config["generation_layers"]
+        self.num_loops = config.looped_linear_config["num_loops"]
+        #########################################################
+        #########################################################
+
+        ###################### Shared MLA Layer #######################
+        ###############################################################
+        self.shared_attn_layer = SingleSharedAttentionLayer(config = config, layer_idx = None)
+        ###############################################################
+
+        self.embed_tokens = nn.Embedding(
+            config.vocab_size, config.hidden_size, self.padding_idx)
+        self.layers = nn.ModuleList([SlimDecoderLayer(
+            config, layer_idx, self.shared_attn_layer) for layer_idx in range(config.num_hidden_layers)])
+        self.norm = SlimRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps)
+
+        self.use_attn_residuals = getattr(config, "attn_res_block_size", None) is not None
+        if self.use_attn_residuals:
+            self.output_attn_res_norm = SlimRMSNorm(
+                config.hidden_size, eps=config.rms_norm_eps)
+            self.output_attn_res_proj = nn.Linear(
+                config.hidden_size, 1, bias=False)
+
+        if getattr(config, "_attn_implementation", None) is not None:
+            if config._attn_implementation != "flash_attention_2":
+                logger.warning_once(
+                    f"Ignoring the provided attention implementation {config._attn_implementation}")
+                logger.warning_once("Using flash_attention_2 backend instead.")
+                config._attn_implementation = "flash_attention_2"
+        else:
+            config._attn_implementation = "flash_attention_2"
+
+        self._use_flash_attention_2 = config._attn_implementation == "flash_attention_2"
+        self.gradient_checkpointing = False
+        # Initialize weights and apply final processing
+        self.post_init()
+
+    def _update_linear_attn_mask(self, attention_mask, cache_position):
+        """
+        NOTE: Left-padding is used for linear attention mask.
+        No need for zeroing states when
+            1. Cached forward
+            2. Attending to all inputs
+        """
+        linear_attn_mask = attention_mask
+        if cache_position[0] > 0 or (attention_mask is not None and torch.all(attention_mask == 1)):
+            linear_attn_mask = None
+        return linear_attn_mask
+
+
+    def _run_layer(
+        self,
+        hidden_states: torch.Tensor,
+        layer_indices: range,
+        causal_mask: torch.Tensor | None,
+        linear_attn_mask: torch.Tensor | None,
+        past_key_values: Cache | None = None,
+        cache_position: torch.LongTensor | None = None,
+        block_residual: torch.Tensor | None = None,
+        **kwargs: Unpack[TransformersKwargs],
+    ):
+        """Run the decoder layers at `layer_indices` in sequence."""
+        for idx in layer_indices:
+            decoder_layer = self.layers[idx]
+            layer_mask = linear_attn_mask if decoder_layer.is_linear_attn else causal_mask
+
+            if self.use_attn_residuals:
+                hidden_states, block_residual = decoder_layer(
+                    hidden_states,
+                    attention_mask=layer_mask,
+                    past_key_values=past_key_values,
+                    cache_position=cache_position,
+                    block_residual=block_residual,
+                    **kwargs,
+                )
+            else:
+                hidden_states = decoder_layer(
+                    hidden_states,
+                    attention_mask=layer_mask,
+                    past_key_values=past_key_values,
+                    cache_position=cache_position,
+                    **kwargs,
+                )
+
+        return hidden_states, block_residual
+
+
+
+    @check_model_inputs
+    def forward(
+        self,
+        input_ids: torch.LongTensor = None,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        past_key_values: Cache | None = None,
+        inputs_embeds: torch.FloatTensor | None = None,
+        cache_position: torch.LongTensor | None = None,
+        use_cache: bool | None = None,
+        **kwargs: Unpack[TransformersKwargs],
+    ) -> tuple | BaseModelOutputWithPast:
+
+        use_cache = use_cache if use_cache is not None else self.config.use_cache
+
+        if (input_ids is None) and (inputs_embeds is None):
+            raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
+
+        if inputs_embeds is None:
+            inputs_embeds = self.embed_tokens(input_ids)
+
+        if use_cache and past_key_values is None:
+            past_key_values = SlimDynamicCache(config=self.config)
+
+        if cache_position is None:
+            past_seen_tokens = past_key_values.get_seq_length() if past_key_values is not None else 0
+            cache_position = torch.arange(
+                past_seen_tokens, past_seen_tokens + inputs_embeds.shape[1], device=inputs_embeds.device,
+            )
+
+        if position_ids is None:
+            position_ids = cache_position.unsqueeze(0)
+
+        causal_mask = create_causal_mask(
+            config=self.config,
+            input_embeds=inputs_embeds,
+            attention_mask=attention_mask,
+            cache_position=cache_position,
+            past_key_values=past_key_values,
+            position_ids=position_ids,
+        )
+        linear_attn_mask = self._update_linear_attn_mask(attention_mask, cache_position)
+
+        if past_key_values is not None:
+            assert isinstance(past_key_values, SlimDynamicCache)
+
+        # Layer index ranges for the three stages.
+        assert self.prelude + self.looped + self.generation == len(self.layers), \
+            "prelude + looped + generation must equal the number of layers"
+        prelude_idx = range(0, self.prelude)
+        looped_idx = range(self.prelude, self.prelude + self.looped)
+        generation_idx = range(self.prelude + self.looped, len(self.layers))
+
+        hidden_states = inputs_embeds
+        block_residual = None
+        if self.use_attn_residuals:
+            block_residual = hidden_states.new_zeros(
+                hidden_states.shape[0] * hidden_states.shape[1], 0, hidden_states.shape[2])
+
+        run = dict(causal_mask=causal_mask, linear_attn_mask=linear_attn_mask,
+                past_key_values=past_key_values, cache_position=cache_position, **kwargs)
+
+        # 1. Prelude: Step.
+        hidden_states, block_residual = self._run_layer(
+            hidden_states, prelude_idx, block_residual=block_residual, **run)
+
+        # 2. Looped block: num_loops passes over the same layers.
+        for _ in range(self.num_loops):
+            hidden_states, block_residual = self._run_layer(
+                hidden_states, looped_idx, block_residual=block_residual, **run)
+
+        # 3. Generation: Once.
+        hidden_states, block_residual = self._run_layer(
+            hidden_states, generation_idx, block_residual=block_residual, **run)
+
+        if self.use_attn_residuals:
+            hidden_states = self._apply_output_attn_res(hidden_states, block_residual)
+
+        hidden_states = self.norm(hidden_states)
+
+        return BaseModelOutputWithPast(
+            last_hidden_state=hidden_states,
+            past_key_values=past_key_values,
+        )
+
+    
+
+    def _apply_output_attn_res(self, hidden_states, block_residual):
+        batch_size, seq_len, hidden_size = hidden_states.shape
+        return _apply_attn_res(
+            hidden_states.view(-1, hidden_size),
+            block_residual,
+            self.output_attn_res_proj,
+            self.output_attn_res_norm,
+        ).view(batch_size, seq_len, hidden_size)
+    
+        
 
 
 class SlimLinearModel(SlimPreTrainedModel):
@@ -1530,19 +1797,44 @@ class SlimLinearModel(SlimPreTrainedModel):
 
 
 
-class KimiLinearForCausalLM(SlimPreTrainedModel, GenerationMixin):
+class SlimL1ForCausalLM(SlimPreTrainedModel, GenerationMixin):
     @classmethod
     def _supports_default_dynamic_cache(cls) -> bool:
         return False
 
-    _tied_weights_keys = ["lm_head.weight"]
+    ### 2:1 SlimDeltaSpike and MLA ###
+    NUM_LAYERS = 21
+    SHARED_ATTN_LAYERS = list(range(2, NUM_LAYERS, 3)) #[2, 5, 8, 11, 14, 17, 20]
+
+    SHARED_ATTN_PARAMS = [
+        "q_a_proj",
+        "q_a_layernorm",
+        "q_b_proj",
+        "kv_a_proj_with_mqa",
+        "kv_a_layernorm",
+        "kv_b_proj",
+        "o_proj",
+    ]
+
+    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}
+
+    for layer_idx in SHARED_ATTN_LAYERS:
+        for param in SHARED_ATTN_PARAMS:
+
+            _tied_weights_keys[
+                f"model.layers.{layer_idx}.self_attn.self_attn.{param}"
+            ] = (
+                f"model.shared_attn_layer.self_attn.{param}"
+            )
 
     def __init__(self, config):
         super().__init__(config)
-        self.model = SlimLinearModel(config)
+        self.model = SlimLoopedLinearModel(config)
         self.vocab_size = config.vocab_size
         self.lm_head = nn.Linear(
             config.hidden_size, config.vocab_size, bias=False)
+
+        self.lm_head.weight = self.model.embed_tokens.weight
 
         # Initialize weights and apply final processing
         self.post_init()
