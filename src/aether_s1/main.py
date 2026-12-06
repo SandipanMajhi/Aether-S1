@@ -2,7 +2,7 @@ from aether_s1 import SlimLinearConfig, SlimL1ForCausalLM
 from aether_s1.configuration_utils.configuration_21_layer_350M import model_config
 from transformers import AutoModelForCausalLM, AutoConfig
 
-TOKENIZER_PATH = "/home/soumyodeep/OpenLLMs/Aether-S1/src/aether_s1/Tokenizer"
+TOKENIZER_PATH = "/home/sandipan/Work/NAS/Tokenizer"
 OUTPUT_PATH = "/home/soumyodeep/Sandipan/NAS/DataStore/Trained_small/"
 
 
