@@ -1644,8 +1644,184 @@ class SlimLoopedLinearModel(SlimPreTrainedModel):
             self.output_attn_res_proj,
             self.output_attn_res_norm,
         ).view(batch_size, seq_len, hidden_size)
-    
-        
+
+
+class SlimLoopedLinearv2(SlimLoopedLinearModel):
+    """Looped slim model with a configurable number of loop iterations.
+
+    Training loop count
+    -------------------
+    ``config.looped_linear_config["num_loops"]`` is the base count. When
+    ``max_num_loops`` is larger, the count grows after ``loops_warmup_steps``
+    either linearly over ``loops_ramp_steps`` or by ``+1`` every
+    ``loops_increase_every`` training steps (the latter takes precedence).
+    Progress is driven by ``set_train_step(step)`` / ``advance_train_step()``,
+    or automatically once per training forward when
+    ``auto_advance_train_step`` is true.
+
+    Inference loop count
+    --------------------
+    Uses ``inference_num_loops`` (defaults to the maximum scheduled count) and
+    can be changed with ``set_inference_num_loops(n)`` or by setting
+    ``model.inference_num_loops = n``. A single call can also override it with
+    ``model(..., num_loops=n)``.
+
+    All keys are read from ``config.looped_linear_config`` (optionally nested
+    under a ``loop_schedule`` dict) and are optional apart from ``num_loops``.
+    """
+
+    def __init__(self, config: SlimLinearConfig):
+        super().__init__(config)
+
+        loop_cfg = config.looped_linear_config or {}
+        schedule = loop_cfg.get("loop_schedule") or {}
+
+        def pick(*names, default=None):
+            for name in names:
+                if name in schedule:
+                    return schedule[name]
+                if name in loop_cfg:
+                    return loop_cfg[name]
+                value = getattr(config, name, None)
+                if value is not None:
+                    return value
+            return default
+
+        base = int(loop_cfg["num_loops"])
+        self._loops_base = base
+        self._loops_max = int(pick("max_num_loops", default=base))
+        self._loops_warmup_steps = int(
+            pick("loops_warmup_steps", "num_loops_warmup_steps", default=0)
+        )
+        self._loops_ramp_steps = int(
+            pick("loops_ramp_steps", "num_loops_ramp_steps", default=0)
+        )
+        increase_every = pick(
+            "loops_increase_every", "num_loops_increase_every", default=None
+        )
+        self._loops_increase_every = (
+            None if increase_every in (None, 0) else int(increase_every)
+        )
+        self._auto_advance_train_step = bool(
+            pick("auto_advance_train_step", default=True)
+        )
+        self._train_step = 0
+        self._inference_num_loops = int(
+            pick("inference_num_loops", default=self._loops_max)
+        )
+        self._num_loops_override = None
+        self._loops_schedule_active = (
+            self._loops_max > self._loops_base
+            and (
+                self._loops_ramp_steps > 0
+                or self._loops_increase_every is not None
+            )
+        )
+        self._schedule_ready = True
+
+    @property
+    def num_loops(self):
+        override = getattr(self, "_num_loops_override", None)
+        if override is not None:
+            return override
+        if self.training:
+            return self.training_num_loops
+        return self.inference_num_loops
+
+    @num_loops.setter
+    def num_loops(self, value):
+        value = max(1, int(value))
+        if getattr(self, "_schedule_ready", False) and not self.training:
+            self._inference_num_loops = value
+        else:
+            self._configured_num_loops = value
+            if getattr(self, "_schedule_ready", False):
+                self._loops_base = value
+
+    @property
+    def inference_num_loops(self):
+        return int(
+            getattr(
+                self,
+                "_inference_num_loops",
+                getattr(self, "_configured_num_loops", 0),
+            )
+        )
+
+    @inference_num_loops.setter
+    def inference_num_loops(self, value):
+        self._inference_num_loops = max(1, int(value))
+
+    @property
+    def training_num_loops(self):
+        return self.num_loops_for_step(getattr(self, "_train_step", 0))
+
+    @property
+    def train_step(self):
+        return getattr(self, "_train_step", 0)
+
+    def num_loops_for_step(self, step):
+        base = int(
+            getattr(
+                self, "_loops_base", getattr(self, "_configured_num_loops", 0)
+            )
+        )
+        if not getattr(self, "_loops_schedule_active", False):
+            return base
+
+        step = max(0, int(step))
+        warmup = int(getattr(self, "_loops_warmup_steps", 0))
+        if step <= warmup:
+            return base
+
+        max_loops = int(getattr(self, "_loops_max", base))
+        elapsed = step - warmup
+        increase_every = getattr(self, "_loops_increase_every", None)
+        if increase_every:
+            loops = base + elapsed // int(increase_every)
+        else:
+            ramp = max(1, int(getattr(self, "_loops_ramp_steps", 0)))
+            fraction = min(1.0, elapsed / ramp)
+            loops = base + int(round((max_loops - base) * fraction))
+        return max(base, min(max_loops, loops))
+
+    def set_train_step(self, step):
+        self._train_step = max(0, int(step))
+        return self.training_num_loops
+
+    def advance_train_step(self, n=1):
+        self._train_step = max(0, getattr(self, "_train_step", 0) + int(n))
+        return self.training_num_loops
+
+    def set_training_num_loops(self, n):
+        n = max(1, int(n))
+        self._loops_base = n
+        self._loops_max = n
+        self._configured_num_loops = n
+        self._loops_schedule_active = False
+        return n
+
+    def set_inference_num_loops(self, n):
+        self.inference_num_loops = n
+        return self.inference_num_loops
+
+    def forward(self, *args, num_loops=None, **kwargs):
+        previous = getattr(self, "_num_loops_override", None)
+        if num_loops is not None:
+            self._num_loops_override = max(1, int(num_loops))
+        advance = (
+            num_loops is None
+            and self.training
+            and getattr(self, "_auto_advance_train_step", False)
+            and torch.is_grad_enabled()
+        )
+        try:
+            output = super().forward(*args, **kwargs)
+        finally:
+            self._num_loops_override = previous
+        if advance:
+            self._train_step = getattr(self, "_train_step", 0) + 1
+        return output
 
 
 class SlimLinearModel(SlimPreTrainedModel):
@@ -1900,6 +2076,145 @@ class SlimL1ForCausalLM(SlimPreTrainedModel, GenerationMixin):
             past_key_values=outputs.past_key_values,
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
+        )
+
+
+class SlimL2ForCausalLM(SlimPreTrainedModel, GenerationMixin):
+    """Causal LM built on ``SlimLoopedLinearv2`` with fused linear cross-entropy.
+
+    During training (``labels`` provided and ``generation_mode`` false) the
+    ``lm_head`` projection is fused into the cross-entropy kernel, so the logits
+    tensor is never materialized and the returned ``logits`` field is ``None``.
+    When ``labels`` is absent (inference) or ``generation_mode`` is true, the
+    regular ``lm_head`` projection is computed and returned.
+    """
+
+    @classmethod
+    def _supports_default_dynamic_cache(cls) -> bool:
+        return False
+
+    SHARED_ATTN_PARAMS = [
+        "q_a_proj",
+        "q_a_layernorm",
+        "q_b_proj",
+        "kv_a_proj_with_mqa",
+        "kv_a_layernorm",
+        "kv_b_proj",
+        "o_proj",
+    ]
+
+    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.model = SlimLoopedLinearv2(config)
+        self.vocab_size = config.vocab_size
+        self.lm_head = nn.Linear(
+            config.hidden_size, config.vocab_size, bias=False)
+
+        self.lm_head.weight = self.model.embed_tokens.weight
+
+        tied = {"lm_head.weight": "model.embed_tokens.weight"}
+        if getattr(config, "is_shared_mla", False):
+            full_attn_layers = (
+                (config.linear_attn_config or {}).get("full_attn_layers") or []
+            )
+            for layer_idx in full_attn_layers:
+                for param in self.SHARED_ATTN_PARAMS:
+                    tied[
+                        f"model.layers.{layer_idx}.self_attn.self_attn.{param}"
+                    ] = f"model.shared_attn_layer.self_attn.{param}"
+        self._tied_weights_keys = tied
+
+        # Initialize weights and apply final processing
+        self.post_init()
+
+    @can_return_tuple
+    def forward(
+        self,
+        input_ids: torch.LongTensor = None,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        past_key_values: list[torch.FloatTensor] | None = None,
+        inputs_embeds: torch.FloatTensor | None = None,
+        labels: torch.LongTensor | None = None,
+        use_cache: bool | None = None,
+        output_attentions: bool | None = None,
+        output_hidden_states: bool | None = None,
+        generation_mode: bool | None = None,
+        return_dict: bool | None = None,
+        cache_position: torch.LongTensor | None = None,
+        num_loops: int | None = None,
+        **kwargs: Unpack[TransformersKwargs],
+    ) -> tuple | CausalLMOutputWithPast:
+        r"""
+        Args:
+            labels (`torch.LongTensor` of shape `(batch_size, sequence_length)`, *optional*):
+                Labels for computing the masked language modeling loss. Indices should either be in `[0, ...,
+                config.vocab_size]` or -100 (see `input_ids` docstring). Tokens with indices set to `-100` are ignored
+                (masked), the loss is only computed for the tokens with labels in `[0, ..., config.vocab_size]`.
+            num_loops (`int`, *optional*):
+                Overrides the number of loop iterations for this call. When omitted, the model uses its
+                training schedule or ``inference_num_loops``.
+        """
+        from aether_s1.fused_kernels.fused_crossentropy import (
+            fused_linear_causal_lm_cross_entropy,
+        )
+
+        output_attentions = output_attentions if output_attentions is not None else self.config.output_attentions
+        output_hidden_states = (
+            output_hidden_states if output_hidden_states is not None else self.config.output_hidden_states
+        )
+        return_dict = return_dict if return_dict is not None else self.config.use_return_dict
+
+        outputs = self.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+            use_cache=use_cache,
+            output_attentions=output_attentions,
+            output_hidden_states=output_hidden_states,
+            return_dict=return_dict,
+            cache_position=cache_position,
+            num_loops=num_loops,
+        )
+
+        hidden_states = outputs[0]
+
+        ignore_index = kwargs.pop("ignore_index", -100)
+        label_smoothing = kwargs.pop("label_smoothing", 0.0)
+        if label_smoothing:
+            raise NotImplementedError(
+                "SlimL2ForCausalLM fused loss does not support label_smoothing"
+            )
+        shift_labels = kwargs.pop("shift_labels", None)
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+
+        logits = None
+        loss = None
+
+        if generation_mode:
+            logits = self.lm_head(hidden_states[:, -1:])
+        elif labels is not None:
+            loss = fused_linear_causal_lm_cross_entropy(
+                hidden_states,
+                self.lm_head.weight,
+                labels=labels,
+                ignore_index=ignore_index,
+                num_items_in_batch=num_items_in_batch,
+                shift_labels=shift_labels,
+            )
+        else:
+            logits = self.lm_head(hidden_states)
+
+        return CausalLMOutputWithPast(
+            loss=loss,
+            logits=logits,
+            past_key_values=getattr(outputs, "past_key_values", None),
+            hidden_states=getattr(outputs, "hidden_states", None),
+            attentions=getattr(outputs, "attentions", None),
         )
 
     
