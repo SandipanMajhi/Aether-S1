@@ -764,7 +764,7 @@ class SlimDeltaAttention(nn.Module):
         super().__init__()
         self.config = config
         self.mode = "chunk"
-        self.is_spike_transform = False
+        self.is_spike_transform = True
 
         self.hidden_size = config.hidden_size
         self.conv_size = config.linear_attn_config["short_conv_kernel_size"]
@@ -776,7 +776,7 @@ class SlimDeltaAttention(nn.Module):
         ### Spike Specific Cases ###
         self.branch_heads = self.num_heads // 2
         self.layer_idx = layer_idx
-        self.spike_norm = SlimRMSNorm(self.hidden_size)
+        self.spike_norm = SlimRMSNorm(self.head_dim)
 
         assert self.mode in [
             'chunk', 'fused_recurrent'], f"Not supported mode `{self.mode}`."
@@ -896,12 +896,15 @@ class SlimDeltaAttention(nn.Module):
             cu_seqlens=cu_seqlens,
         )
 
-        if self.is_spike_transform:
-            q_normal = q[:, :, :self.branch_heads]
-            q_spiked = self.spiked_transform(q[:, :, self.branch_heads:])
+        q = rearrange(q, '... (h d) -> ... h d', d=self.head_k_dim)
+        k = rearrange(k, '... (h d) -> ... h d', d=self.head_k_dim)
 
-            k_normal = k[:, :, :self.branch_heads]
-            k_spiked = self.spiked_transform(k[:, :, self.branch_heads:])
+        if self.is_spike_transform:
+            q_normal = q[..., :self.branch_heads, :]
+            q_spiked = self.spiked_transform(q[..., self.branch_heads:, :])
+
+            k_normal = k[..., :self.branch_heads, :]
+            k_spiked = self.spiked_transform(k[..., self.branch_heads:, :])
 
             q = torch.cat([q_normal, q_spiked], dim=2)
             k = torch.cat([k_normal, k_spiked], dim=2)
@@ -910,8 +913,6 @@ class SlimDeltaAttention(nn.Module):
         g = rearrange(g, '... (h d) -> ... h d', d=self.head_dim)
         beta = self.b_proj(hidden_states).float()
 
-        q, k = map(lambda x: rearrange(
-            x, '... (h d) -> ... h d', d=self.head_k_dim), (q, k))
         v = rearrange(v, '... (h d) -> ... h d', d=self.head_dim)
 
         if mode == 'chunk':

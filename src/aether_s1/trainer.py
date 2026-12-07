@@ -34,7 +34,7 @@ class PretrainArguments:
 
     bf16: bool = True
     tf32: bool = True
-    optim: str = "adamw_torch"
+    optim: str = "adamw_torch_fused"
     torch_compile: bool = True
     gradient_checkpointing: bool = False
 

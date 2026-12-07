@@ -4,6 +4,7 @@ numpy
 transformers
 accelerate
 accelerator
+bitsandbytes
 triton
 xformers
 datasets

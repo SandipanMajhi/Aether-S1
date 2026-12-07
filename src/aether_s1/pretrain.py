@@ -19,9 +19,6 @@ import torch
 from datasets import load_dataset
 from transformers import AutoTokenizer, HfArgumentParser
 
-from aether_s1.configuration_utils.configuration_42_layer_600M_v2 import (
-    model_config as base_model_config,
-)
 from aether_s1.modelling_utils.modelling_slimL1 import SlimL2ForCausalLM
 from aether_s1.trainer import (
     PretrainArguments,
@@ -68,7 +65,7 @@ def build_tokenizer(tokenizer_path):
     return tokenizer
 
 
-def prepare_config(tokenizer):
+def prepare_config(tokenizer, base_config=None):
     """Copy the v2 config and reconcile it with the pretokenized data.
 
     ``vocab_size`` follows the tokenizer (the data uses the Qwen2 vocabulary),
@@ -77,7 +74,12 @@ def prepare_config(tokenizer):
     prevent EOS from being learned. Padding is masked through ``labels=-100``
     and ``attention_mask`` instead. ``use_cache`` is disabled for training.
     """
-    config = copy.deepcopy(base_model_config)
+    if base_config is None:
+        from aether_s1.configuration_utils.configuration_42_layer_600M_v2 import (
+            model_config as base_model_config,
+        )
+        base_config = base_model_config
+    config = copy.deepcopy(base_config)
 
     config.vocab_size = len(tokenizer)
     config.eos_token_id = tokenizer.eos_token_id
@@ -118,9 +120,12 @@ def load_train_dataset(data_path, shuffle_buffer_size, seed):
     return dataset, files
 
 
-def main():
+def main(base_config=None, default_output_dir=None):
     parser = HfArgumentParser(PretrainArguments)
     (args,) = parser.parse_args_into_dataclasses()
+
+    if default_output_dir and args.output_dir == PretrainArguments().output_dir:
+        args.output_dir = default_output_dir
 
     torch._dynamo.config.suppress_errors = True
     torch._dynamo.config.cache_size_limit = 128
@@ -131,7 +136,7 @@ def main():
     os.makedirs(args.output_dir, exist_ok=True)
 
     tokenizer = build_tokenizer(args.tokenizer_path)
-    config = prepare_config(tokenizer)
+    config = prepare_config(tokenizer, base_config)
     model = build_model(config)
     dataset, files = load_train_dataset(
         args.data_path, args.shuffle_buffer_size, args.seed
