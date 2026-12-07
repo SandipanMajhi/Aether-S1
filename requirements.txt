@@ -2,6 +2,7 @@ torch==2.9.0
 pandas
 numpy
 transformers
+accelerate
 accelerator
 triton
 xformers

@@ -896,14 +896,15 @@ class SlimDeltaAttention(nn.Module):
             cu_seqlens=cu_seqlens,
         )
 
-        q_normal = q[:, :, :self.branch_heads]
-        q_spiked = self.spiked_transform(q[:, :, self.branch_heads:])
+        if self.is_spike_transform:
+            q_normal = q[:, :, :self.branch_heads]
+            q_spiked = self.spiked_transform(q[:, :, self.branch_heads:])
 
-        k_normal = k[:, :, :self.branch_heads]
-        k_spiked = self.spiked_transform(k[:, :, self.branch_heads:])
+            k_normal = k[:, :, :self.branch_heads]
+            k_spiked = self.spiked_transform(k[:, :, self.branch_heads:])
 
-        q = torch.cat([q_normal, q_spiked], dim = 2)
-        k = torch.cat([k_normal, k_spiked], dim = 2)
+            q = torch.cat([q_normal, q_spiked], dim=2)
+            k = torch.cat([k_normal, k_spiked], dim=2)
 
         g = self.f_b_proj(self.f_a_proj(hidden_states))
         g = rearrange(g, '... (h d) -> ... h d', d=self.head_dim)
@@ -1584,10 +1585,9 @@ class SlimLoopedLinearModel(SlimPreTrainedModel):
 
         causal_mask = create_causal_mask(
             config=self.config,
-            input_embeds=inputs_embeds,
+            inputs_embeds=inputs_embeds,
             attention_mask=attention_mask,
-            cache_position=cache_position,
-            past_key_values=past_key_values,
+            cache=past_key_values,
             position_ids=position_ids,
         )
         linear_attn_mask = self._update_linear_attn_mask(attention_mask, cache_position)
@@ -1911,10 +1911,9 @@ class SlimLinearModel(SlimPreTrainedModel):
 
         causal_mask = create_causal_mask(
             config=self.config,
-            input_embeds=inputs_embeds,
+            inputs_embeds=inputs_embeds,
             attention_mask=attention_mask,
-            cache_position=cache_position,
-            past_key_values=past_key_values,
+            cache=past_key_values,
             position_ids=position_ids,
         )
         linear_attn_mask = self._update_linear_attn_mask(
