@@ -47,6 +47,27 @@ python -m aether_s1.fused_kernels.fused_crossentropy
 python -m aether_s1.fused_kernels.fused_norm
 ```
 
+## Training progress
+
+![Training loss and grad norm](training_stats.png)
+
+Latest saved checkpoint: **checkpoint-7000** — step 7,000, 0.918B tokens,
+Trainer epoch 0.00918 (~0.92% of the planned 100B run). The training process
+is further ahead; this plot is from the latest saved checkpoint.
+
+| metric | start | latest | min / max |
+|---|---|---|---|
+| loss | 12.158 | 3.547 | 3.517 min |
+| grad norm | 1.914 | 0.340 | 0.336 min / 3.422 max |
+| learning rate | 0 | 3.0e-4 | — |
+
+The x-axis is the Trainer `epoch` field. Regenerate the plot from the latest
+checkpoint with:
+
+```bash
+python scripts/plot_training.py --output training_stats.png
+```
+
 ## Repository layout
 
 ```
@@ -63,12 +84,15 @@ src/aether_s1/
   trainer.py                            # PretrainArguments + SlimTrainer
   pretrain.py                           # shared pretraining implementation
   pretrain_21layer_350M_v2.py           # 21-layer entrypoint
+scripts/
+  plot_training.py                      # loss/grad-norm plot from checkpoints
+training_stats.png                      # latest training plot (embedded above)
 ```
 
 ## Installation
 
 Python 3.13, CUDA, `torch==2.8`, `transformers>=5.26`, `flash-attn`,
-`flash-linear-attention`, `accelerate`, `datasets`, and `triton`.
+`flash-linear-attention`, `accelerate`, `datasets`, `matplotlib`, and `triton`.
 
 ```bash
 uv sync

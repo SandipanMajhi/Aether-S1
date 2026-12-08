@@ -1,6 +1,7 @@
 torch==2.9.0
 pandas
 numpy
+matplotlib
 transformers
 accelerate
 accelerator
