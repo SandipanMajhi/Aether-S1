@@ -4,7 +4,7 @@ Example:
     torchrun --nproc_per_node=2 -m aether_s1.pretrain \
         --output_dir /path/to/run \
         --per_device_train_batch_size 2 \
-        --gradient_accumulation_steps 8 \
+        --gradient_accumulation_steps 32 \
         --max_steps 100000
 """
 

@@ -68,9 +68,8 @@ values = dict(
     # Generation: Layers 16-20
     #
     # Growing loop schedule for SlimLoopedLinearv2:
-    #   steps 0..2000        -> 1 loop
-    #   steps 2000..10000    -> 1 -> 4 loops (linear ramp)
-    #   steps >10000         -> 4 loops
+    #   steps 0..30000       -> 1 loop
+    #   steps >30000         -> 2 loops
     # ========================================================
 
     looped_linear_config={
@@ -79,11 +78,11 @@ values = dict(
         "generation_layers": GENERATION_LAYERS,
 
         "num_loops": 1,
-        "max_num_loops": 4,
-        "loops_warmup_steps": 2000,
-        "loops_ramp_steps": 8000,
+        "max_num_loops": 2,
+        "loops_warmup_steps": 30000,
+        "loops_ramp_steps": 1,
 
-        "inference_num_loops": 4,
+        "inference_num_loops": 2,
         "auto_advance_train_step": True,
     },
 

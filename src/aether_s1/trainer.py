@@ -19,12 +19,12 @@ class PretrainArguments:
     )
 
     per_device_train_batch_size: int = 2
-    gradient_accumulation_steps: int = 8
+    gradient_accumulation_steps: int = 32
     learning_rate: float = 3e-4
     weight_decay: float = 0.1
     warmup_steps: int = 2000
     lr_scheduler_type: str = "cosine"
-    max_steps: int = 100_000
+    max_steps: int = 762_940
     max_grad_norm: float = 1.0
 
     logging_steps: int = 10
