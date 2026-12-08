@@ -51,14 +51,14 @@ python -m aether_s1.fused_kernels.fused_norm
 
 ![Training loss and grad norm](training_stats.png)
 
-Latest saved checkpoint: **checkpoint-7000** — step 7,000, 0.918B tokens,
-Trainer epoch 0.00918 (~0.92% of the planned 100B run). The training process
+Latest saved checkpoint: **checkpoint-8000** — step 8,000, 1.049B tokens,
+Trainer epoch 0.01049 (~1.05% of the planned 100B run). The training process
 is further ahead; this plot is from the latest saved checkpoint.
 
 | metric | start | latest | min / max |
 |---|---|---|---|
-| loss | 12.158 | 3.547 | 3.517 min |
-| grad norm | 1.914 | 0.340 | 0.336 min / 3.422 max |
+| loss | 12.158 | 3.540 | 3.470 min |
+| grad norm | 1.914 | 0.361 | 0.336 min / 3.422 max |
 | learning rate | 0 | 3.0e-4 | — |
 
 The x-axis is the Trainer `epoch` field. Regenerate the plot from the latest
