@@ -84,6 +84,7 @@ src/aether_s1/
   trainer.py                            # PretrainArguments + SlimTrainer
   pretrain.py                           # shared pretraining implementation
   pretrain_21layer_350M_v2.py           # 21-layer entrypoint
+  playground.py                         # Streamlit LLM playground (GPU 0)
 scripts/
   plot_training.py                      # loss/grad-norm plot from checkpoints
 training_stats.png                      # latest training plot (embedded above)
@@ -92,7 +93,8 @@ training_stats.png                      # latest training plot (embedded above)
 ## Installation
 
 Python 3.13, CUDA, `torch==2.8`, `transformers>=5.26`, `flash-attn`,
-`flash-linear-attention`, `accelerate`, `datasets`, `matplotlib`, and `triton`.
+`flash-linear-attention`, `accelerate`, `datasets`, `matplotlib`, `streamlit`,
+and `triton`.
 
 ```bash
 uv sync
@@ -175,6 +177,23 @@ torchrun --nproc_per_node=2 -m aether_s1.pretrain --max_steps 381470
 --optim adamw_bnb_8bit          # 8-bit states; default is adamw_torch_fused
 --resume_from_checkpoint /path/to/checkpoint
 ```
+
+## Playground (GPU 0)
+
+The Streamlit playground loads a checkpoint in bf16 on `cuda:0` with
+FlashAttention-2 and streams generations:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 streamlit run src/aether_s1/playground.py \
+    --server.address 0.0.0.0 --server.port 8501
+```
+
+Open `http://<host>:8501`. The sidebar selects the run directory/checkpoint,
+tokenizer, number of loop iterations, sampling parameters, and optional chat
+template. The training run can stay on GPU 1; the playground uses GPU 0.
+
+KV caching is disabled for compatibility with the custom `SlimDynamicCache`,
+so generation recomputes the prefix each step; the max context is 2,048 tokens.
 
 ## Hyperparameters (defaults)
 

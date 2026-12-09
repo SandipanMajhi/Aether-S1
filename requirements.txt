@@ -10,3 +10,4 @@ triton
 xformers
 datasets
 flash-linear-attention
+streamlit
