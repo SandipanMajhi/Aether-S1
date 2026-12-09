@@ -93,11 +93,13 @@ def stream_generation(
 ):
     tokenized = tokenizer(prompt, return_tensors="pt")
     prompt_tokens = tokenized["input_ids"].shape[1]
-    if prompt_tokens + max_new_tokens > MAX_CONTEXT:
+    available = MAX_CONTEXT - prompt_tokens
+    if available <= 0:
         raise ValueError(
-            f"prompt is {prompt_tokens} tokens; "
-            f"{prompt_tokens}+{max_new_tokens} exceeds the {MAX_CONTEXT}-token context"
+            f"prompt is {prompt_tokens} tokens, which exceeds the "
+            f"{MAX_CONTEXT}-token context"
         )
+    effective_max_new_tokens = min(max_new_tokens, available)
 
     device = next(model.parameters()).device
     tokenized = {key: value.to(device) for key, value in tokenized.items()}
@@ -112,7 +114,7 @@ def stream_generation(
 
     generate_kwargs = dict(
         **tokenized,
-        max_new_tokens=max_new_tokens,
+        max_new_tokens=effective_max_new_tokens,
         do_sample=do_sample,
         use_cache=False,
         generation_mode=True,
@@ -171,6 +173,9 @@ def main():
         "the prefix at each step."
     )
 
+    if "messages" not in st.session_state:
+        st.session_state["messages"] = []
+
     with st.sidebar:
         st.header("Checkpoint")
         run_dir = st.text_input("Run directory", DEFAULT_RUN_DIR)
@@ -207,7 +212,8 @@ def main():
                 "generation. Higher values use more compute."
             ),
         )
-        max_new_tokens = st.slider("Max new tokens", 1, 512, 128)
+        max_new_tokens = st.slider("Max new tokens", 1, 4096, 128)
+        st.caption("Output is capped by the model's 2,048-token context.")
         temperature = st.slider(
             "Temperature (0 = greedy)", 0.0, 2.0, 0.7, 0.05
         )
@@ -227,6 +233,11 @@ def main():
             disabled=not use_chat_template,
         )
 
+        st.header("Session")
+        if st.button("Clear chat"):
+            st.session_state["messages"] = []
+            st.rerun()
+
     with st.spinner("Loading checkpoint (first load can take ~40s)..."):
         try:
             model, tokenizer = load_model(checkpoint, tokenizer_path)
@@ -240,50 +251,57 @@ def main():
         f"{model.num_parameters():,} params | {parameter.dtype} | {parameter.device}"
     )
 
-    prompt = st.text_area("Prompt", "The meaning of life is", height=160)
-    generate = st.button("Generate", type="primary")
+    prompt = st.chat_input("Type a message")
 
-    if generate:
+    for message in st.session_state["messages"]:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    if prompt:
         if not prompt.strip():
-            st.warning("Enter a prompt.")
             st.stop()
+
+        st.session_state["messages"].append(
+            {"role": "user", "content": prompt}
+        )
+        with st.chat_message("user"):
+            st.markdown(prompt)
 
         prompt_text = prompt
         if use_chat_template:
-            messages = []
+            chat_messages = []
             if system_prompt.strip():
-                messages.append(
+                chat_messages.append(
                     {"role": "system", "content": system_prompt.strip()}
                 )
-            messages.append({"role": "user", "content": prompt})
+            chat_messages.extend(st.session_state["messages"])
             prompt_text = tokenizer.apply_chat_template(
-                messages,
+                chat_messages,
                 tokenize=False,
                 add_generation_prompt=True,
             )
 
-        st.markdown("### Output")
-        try:
-            output = st.write_stream(
-                stream_generation(
-                    model,
-                    tokenizer,
-                    prompt_text,
-                    num_loops=num_loops,
-                    max_new_tokens=max_new_tokens,
-                    temperature=temperature,
-                    top_p=top_p,
-                    top_k=top_k,
-                    repetition_penalty=repetition_penalty,
-                    seed=seed,
+        with st.chat_message("assistant"):
+            try:
+                output = st.write_stream(
+                    stream_generation(
+                        model,
+                        tokenizer,
+                        prompt_text,
+                        num_loops=num_loops,
+                        max_new_tokens=max_new_tokens,
+                        temperature=temperature,
+                        top_p=top_p,
+                        top_k=top_k,
+                        repetition_penalty=repetition_penalty,
+                        seed=seed,
+                    )
+                ) or ""
+                st.session_state["messages"].append(
+                    {"role": "assistant", "content": output}
                 )
-            )
-            st.session_state["last_output"] = output
-        except Exception as exc:
-            st.exception(exc)
-    elif st.session_state.get("last_output"):
-        st.markdown("### Output")
-        st.markdown(st.session_state["last_output"])
+            except Exception as exc:
+                st.exception(exc)
 
     st.caption(
         "Aether-S1 SlimLoopedLinearv2 | GPU 0 | bf16 | max context 2048"
