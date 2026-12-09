@@ -41,6 +41,8 @@ def main():
     )
     parser.add_argument("--checkpoint", default=None)
     parser.add_argument("--output", default="training_stats.png")
+    parser.add_argument("--window-output", default=None)
+    parser.add_argument("--window-steps", type=int, default=5000)
     parser.add_argument("--smooth", type=int, default=10)
     args = parser.parse_args()
 
@@ -94,6 +96,61 @@ def main():
         f"smoothed_last={grad_smooth.iloc[-1]:.4f}"
     )
     print(f"lr last={df['learning_rate'].iloc[-1]:.6e}")
+
+    if args.window_output:
+        last_step = int(df["step"].max())
+        window = df[df["step"] >= last_step - args.window_steps].copy()
+        if window.empty:
+            print("window empty; skipping window plot")
+            return
+
+        window_loss = window["loss"].rolling(args.smooth, min_periods=1).mean()
+        fig, ax = plt.subplots(figsize=(11, 4.5))
+        ax.plot(
+            window["epoch"],
+            window["loss"],
+            color="C0",
+            alpha=0.25,
+            linewidth=1,
+            label="raw",
+        )
+        ax.plot(
+            window["epoch"],
+            window_loss,
+            color="C0",
+            linewidth=2,
+            label=f"smoothed ({args.smooth})",
+        )
+        ax.set_ylabel("Loss")
+        ax.set_xlabel("Epoch (fraction of planned 100B run)")
+        ax.grid(alpha=0.3)
+        ax.legend(loc="upper right")
+        ax.set_title(
+            f"Loss, last {args.window_steps:,} steps | "
+            f"checkpoint {state['global_step']} | "
+            f"step {int(window['step'].iloc[0]):,}-{int(window['step'].iloc[-1]):,} | "
+            f"{window['loss'].iloc[0]:.3f} -> {window['loss'].iloc[-1]:.3f}"
+        )
+        fig.tight_layout()
+        fig.savefig(args.window_output, dpi=150)
+        print(f"window saved: {os.path.abspath(args.window_output)}")
+        print(
+            f"window steps {int(window['step'].iloc[0])}..{int(window['step'].iloc[-1])} "
+            f"loss_start={window['loss'].iloc[0]:.4f} "
+            f"loss_last={window['loss'].iloc[-1]:.4f} "
+            f"delta={window['loss'].iloc[-1] - window['loss'].iloc[0]:.4f} "
+            f"min={window['loss'].min():.4f} "
+            f"smoothed_last={window_loss.iloc[-1]:.4f}"
+        )
+        print("step epoch loss smoothed")
+        sample = window.iloc[::100].copy()
+        if sample.index[-1] != window.index[-1]:
+            sample = pd.concat([sample, window.iloc[[-1]]])
+        for index, row in sample.iterrows():
+            print(
+                f"{int(row['step'])} {row['epoch']:.6f} "
+                f"{row['loss']:.4f} {window_loss.loc[index]:.4f}"
+            )
 
 
 if __name__ == "__main__":
