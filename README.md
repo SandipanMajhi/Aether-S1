@@ -51,14 +51,14 @@ python -m aether_s1.fused_kernels.fused_norm
 
 ![Training loss and grad norm](training_stats.png)
 
-Latest saved checkpoint: **checkpoint-27000** — step 27,000, 3.539B tokens,
-Trainer epoch 0.03539 (~3.54% of the planned 100B run). The training process
+Latest saved checkpoint: **checkpoint-30000** — step 30,000, 3.932B tokens,
+Trainer epoch 0.03932 (~3.93% of the planned 100B run). The training process
 is further ahead; this plot is from the latest saved checkpoint.
 
 | metric | start | latest | min / max |
 |---|---|---|---|
-| loss | 12.158 | 3.233 | 3.190 min |
-| grad norm | 1.914 | 0.381 | 0.336 min / 3.422 max |
+| loss | 12.158 | 3.233 | 3.181 min |
+| grad norm | 1.914 | 0.412 | 0.336 min / 3.422 max |
 | learning rate | 0 | 3.0e-4 | — |
 
 ### Loss, last 5,000 steps
@@ -67,16 +67,20 @@ is further ahead; this plot is from the latest saved checkpoint.
 
 | step | epoch | loss | smoothed |
 |---|---|---|---|
-| 22,000 | 0.02884 | 3.267 | 3.267 |
-| 23,000 | 0.03015 | 3.251 | 3.246 |
-| 24,000 | 0.03146 | 3.244 | 3.248 |
-| 25,000 | 0.03277 | 3.251 | 3.238 |
+| 25,000 | 0.03277 | 3.251 | 3.251 |
 | 26,000 | 0.03408 | 3.215 | 3.225 |
 | 27,000 | 0.03539 | 3.233 | 3.225 |
+| 28,000 | 0.03670 | 3.226 | 3.230 |
+| 29,000 | 0.03801 | 3.229 | 3.222 |
+| 30,000 | 0.03932 | 3.233 | 3.219 |
 
-Over steps 22,000–27,000 the raw loss fell from **3.267 to 3.233** (−0.034)
-and the smoothed loss from **3.267 to 3.225** (−0.042); the minimum was
-**3.190**.
+Over steps 25,000–30,000 the raw loss fell from **3.251 to 3.233** (−0.019)
+and the smoothed loss from **3.251 to 3.219** (−0.033); the minimum was
+**3.181**.
+
+`checkpoint-30000` is the last 1-loop checkpoint. The 2-loop phase starts at
+step 30,001, so `checkpoint-31000` will be the first 2-loop checkpoint; expect
+a possible transient loss jump and a one-time recompile.
 
 The x-axis is the Trainer `epoch` field. Regenerate both plots from the
 latest checkpoint with:
