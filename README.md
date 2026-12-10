@@ -51,14 +51,14 @@ python -m aether_s1.fused_kernels.fused_norm
 
 ![Training loss and grad norm](training_stats.png)
 
-Latest saved checkpoint: **checkpoint-20000** — step 20,000, 2.621B tokens,
-Trainer epoch 0.02621 (~2.62% of the planned 100B run). The training process
+Latest saved checkpoint: **checkpoint-23000** — step 23,000, 3.015B tokens,
+Trainer epoch 0.03015 (~3.01% of the planned 100B run). The training process
 is further ahead; this plot is from the latest saved checkpoint.
 
 | metric | start | latest | min / max |
 |---|---|---|---|
-| loss | 12.158 | 3.280 | 3.258 min |
-| grad norm | 1.914 | 0.389 | 0.336 min / 3.422 max |
+| loss | 12.158 | 3.251 | 3.215 min |
+| grad norm | 1.914 | 0.398 | 0.336 min / 3.422 max |
 | learning rate | 0 | 3.0e-4 | — |
 
 ### Loss, last 5,000 steps
@@ -67,16 +67,16 @@ is further ahead; this plot is from the latest saved checkpoint.
 
 | step | epoch | loss | smoothed |
 |---|---|---|---|
-| 15,000 | 0.01966 | 3.341 | 3.341 |
-| 16,000 | 0.02097 | 3.309 | 3.317 |
-| 17,000 | 0.02228 | 3.318 | 3.315 |
-| 18,000 | 0.02359 | 3.272 | 3.300 |
+| 18,000 | 0.02359 | 3.272 | 3.272 |
 | 19,000 | 0.02490 | 3.286 | 3.292 |
 | 20,000 | 0.02621 | 3.280 | 3.290 |
+| 21,000 | 0.02753 | 3.279 | 3.277 |
+| 22,000 | 0.02884 | 3.267 | 3.264 |
+| 23,000 | 0.03015 | 3.251 | 3.246 |
 
-Over steps 15,000–20,000 the raw loss fell from **3.341 to 3.280** (−0.062)
-and the smoothed loss from **3.341 to 3.290** (−0.052); the minimum was
-**3.258**.
+Over steps 18,000–23,000 the raw loss fell from **3.272 to 3.251** (−0.021)
+and the smoothed loss from **3.272 to 3.246** (−0.026); the minimum was
+**3.215**.
 
 The x-axis is the Trainer `epoch` field. Regenerate both plots from the
 latest checkpoint with:
@@ -214,7 +214,9 @@ template. The training run can stay on GPU 1; the playground uses GPU 0.
 The main chat keeps a per-session history; **Clear chat** resets it. `Max new
 tokens` can be set up to 4096, but output is capped by the 2,048-token context.
 When the chat template is off, each turn is generated from the latest message
-only; enable it to condition on the full history.
+only; enable it to condition on the full history. Example educational
+completion prompts are available in the sidebar; they are base-model
+continuations, not instructions.
 
 KV caching is disabled for compatibility with the custom `SlimDynamicCache`,
 so generation recomputes the prefix each step; the max context is 2,048 tokens.

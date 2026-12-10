@@ -19,6 +19,19 @@ DEFAULT_TOKENIZER = "/home/soumyodeep/Sandipan/NAS/Tokenizer"
 DEFAULT_DEVICE = "cuda:0"
 MAX_CONTEXT = 2048
 
+EXAMPLE_PROMPTS = [
+    "The Pythagorean theorem states that",
+    "Photosynthesis is the process by which",
+    "The French Revolution began in 1789 when",
+    "In computer science, a binary search tree is",
+    "The water cycle describes how",
+    "Newton's second law of motion states that",
+    "Mitochondria are often called the powerhouse of the cell because",
+    "The theory of evolution by natural selection explains",
+    "The Great Depression began after the stock market crash of 1929 and",
+    "Shakespeare's play Hamlet explores themes of",
+]
+
 
 def _checkpoint_step(path):
     match = re.search(r"checkpoint-(\d+)$", os.path.basename(path))
@@ -233,9 +246,23 @@ def main():
             disabled=not use_chat_template,
         )
 
+        st.header("Examples")
+        example = st.selectbox(
+            "Educational completion prompts",
+            EXAMPLE_PROMPTS,
+            index=0,
+        )
+        if st.button("Load example"):
+            st.session_state["pending_prompt"] = example
+            st.rerun()
+        st.caption(
+            "Base-model completion prompts (not instruction following)."
+        )
+
         st.header("Session")
         if st.button("Clear chat"):
             st.session_state["messages"] = []
+            st.session_state.pop("pending_prompt", None)
             st.rerun()
 
     with st.spinner("Loading checkpoint (first load can take ~40s)..."):
@@ -252,6 +279,9 @@ def main():
     )
 
     prompt = st.chat_input("Type a message")
+    pending_prompt = st.session_state.pop("pending_prompt", None)
+    if not prompt:
+        prompt = pending_prompt
 
     for message in st.session_state["messages"]:
         with st.chat_message(message["role"]):
