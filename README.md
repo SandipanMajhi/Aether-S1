@@ -51,14 +51,14 @@ python -m aether_s1.fused_kernels.fused_norm
 
 ![Training loss and grad norm](training_stats.png)
 
-Latest saved checkpoint: **checkpoint-30000** — step 30,000, 3.932B tokens,
-Trainer epoch 0.03932 (~3.93% of the planned 100B run). The training process
+Latest saved checkpoint: **checkpoint-31000** — step 31,000, 4.063B tokens,
+Trainer epoch 0.04063 (~4.06% of the planned 100B run). The training process
 is further ahead; this plot is from the latest saved checkpoint.
 
 | metric | start | latest | min / max |
 |---|---|---|---|
-| loss | 12.158 | 3.233 | 3.181 min |
-| grad norm | 1.914 | 0.412 | 0.336 min / 3.422 max |
+| loss | 12.158 | 3.187 | 3.181 min |
+| grad norm | 1.914 | 0.410 | 0.336 min / 3.422 max |
 | learning rate | 0 | 3.0e-4 | — |
 
 ### Loss, last 5,000 steps
@@ -67,20 +67,21 @@ is further ahead; this plot is from the latest saved checkpoint.
 
 | step | epoch | loss | smoothed |
 |---|---|---|---|
-| 25,000 | 0.03277 | 3.251 | 3.251 |
-| 26,000 | 0.03408 | 3.215 | 3.225 |
+| 26,000 | 0.03408 | 3.215 | 3.215 |
 | 27,000 | 0.03539 | 3.233 | 3.225 |
 | 28,000 | 0.03670 | 3.226 | 3.230 |
 | 29,000 | 0.03801 | 3.229 | 3.222 |
 | 30,000 | 0.03932 | 3.233 | 3.219 |
+| 31,000 | 0.04063 | 3.187 | 3.207 |
 
-Over steps 25,000–30,000 the raw loss fell from **3.251 to 3.233** (−0.019)
-and the smoothed loss from **3.251 to 3.219** (−0.033); the minimum was
+Over steps 26,000–31,000 the raw loss fell from **3.215 to 3.187** (−0.028)
+and the smoothed loss from **3.215 to 3.207** (−0.008); the minimum was
 **3.181**.
 
-`checkpoint-30000` is the last 1-loop checkpoint. The 2-loop phase starts at
-step 30,001, so `checkpoint-31000` will be the first 2-loop checkpoint; expect
-a possible transient loss jump and a one-time recompile.
+The 2-loop phase began at step 30,001. Loss showed a small transient bump
+(~3.23 → ~3.30 around step 30,010) and recovered to **3.187** by
+checkpoint-31000, below its pre-transition value; gradient norm stayed stable
+(~0.41–0.50). Steady step time is now ~9–10 s (from ~7.5 s at 1 loop).
 
 The x-axis is the Trainer `epoch` field. Regenerate both plots from the
 latest checkpoint with:
