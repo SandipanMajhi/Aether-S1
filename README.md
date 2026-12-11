@@ -51,14 +51,14 @@ python -m aether_s1.fused_kernels.fused_norm
 
 ![Training loss and grad norm](training_stats.png)
 
-Latest saved checkpoint: **checkpoint-33000** — step 33,000, 4.325B tokens,
-Trainer epoch 0.04325 (~4.33% of the planned 100B run). The training process
+Latest saved checkpoint: **checkpoint-38000** — step 38,000, 4.981B tokens,
+Trainer epoch 0.04981 (~4.98% of the planned 100B run). The training process
 is further ahead; this plot is from the latest saved checkpoint.
 
 | metric | start | latest | min / max |
 |---|---|---|---|
-| loss | 12.158 | 3.203 | 3.153 min |
-| grad norm | 1.914 | 0.463 | 0.336 min / 3.422 max |
+| loss | 12.158 | 3.140 | 3.131 min |
+| grad norm | 1.914 | 0.443 | 0.336 min / 3.422 max |
 | learning rate | 0 | 3.0e-4 | — |
 
 ### Loss, last 5,000 steps
@@ -67,21 +67,20 @@ is further ahead; this plot is from the latest saved checkpoint.
 
 | step | epoch | loss | smoothed |
 |---|---|---|---|
-| 28,000 | 0.03670 | 3.226 | 3.226 |
-| 29,000 | 0.03801 | 3.229 | 3.222 |
-| 30,000 | 0.03932 | 3.233 | 3.219 |
-| 31,000 | 0.04063 | 3.187 | 3.207 |
-| 32,000 | 0.04194 | 3.200 | 3.197 |
-| 33,000 | 0.04325 | 3.203 | 3.189 |
+| 33,000 | 0.04325 | 3.203 | 3.203 |
+| 34,000 | 0.04456 | 3.187 | 3.188 |
+| 35,000 | 0.04588 | 3.185 | 3.184 |
+| 36,000 | 0.04719 | 3.172 | 3.174 |
+| 37,000 | 0.04850 | 3.178 | 3.175 |
+| 38,000 | 0.04981 | 3.140 | 3.151 |
 
-Over steps 28,000–33,000 the raw loss fell from **3.226 to 3.203** (−0.022)
-and the smoothed loss from **3.226 to 3.189** (−0.037); the minimum was
-**3.153**.
+Over steps 33,000–38,000 the raw loss fell from **3.203 to 3.140** (−0.064)
+and the smoothed loss from **3.203 to 3.151** (−0.052); the minimum was
+**3.131**.
 
-The 2-loop phase (from step 30,001) has been stable since the small transient
-bump at the transition: smoothed loss continues to decrease and gradient norm
-stays around 0.44–0.46. Steady step time is ~9–10 s (checkpoint saves can
-spike it).
+The 2-loop phase has remained stable, and the last 5k shows a renewed decrease
+after the earlier plateau. Gradient norm is ~0.44–0.45; steady step time is
+~9–10 s.
 
 The x-axis is the Trainer `epoch` field. Regenerate both plots from the
 latest checkpoint with:
