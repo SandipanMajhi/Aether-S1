@@ -51,14 +51,14 @@ python -m aether_s1.fused_kernels.fused_norm
 
 ![Training loss and grad norm](training_stats.png)
 
-Latest saved checkpoint: **checkpoint-43000** — step 43,000, 5.636B tokens,
-Trainer epoch 0.05636 (~5.64% of the planned 100B run). The training process
+Latest saved checkpoint: **checkpoint-59000** — step 59,000, 7.733B tokens,
+Trainer epoch 0.07733 (~7.73% of the planned 100B run). The training process
 is further ahead; this plot is from the latest saved checkpoint.
 
 | metric | start | latest | min / max |
 |---|---|---|---|
-| loss | 12.158 | 3.132 | 3.100 min |
-| grad norm | 1.914 | 0.449 | 0.336 min / 3.422 max |
+| loss | 12.158 | 3.083 | 3.068 min |
+| grad norm | 1.914 | 0.504 | 0.336 min / 3.422 max |
 | learning rate | 0 | 3.0e-4 | — |
 
 ### Loss, last 5,000 steps
@@ -67,21 +67,21 @@ is further ahead; this plot is from the latest saved checkpoint.
 
 | step | epoch | loss | smoothed |
 |---|---|---|---|
-| 38,000 | 0.04981 | 3.140 | 3.140 |
-| 39,000 | 0.05112 | 3.172 | 3.160 |
-| 40,000 | 0.05243 | 3.164 | 3.144 |
-| 41,000 | 0.05374 | 3.113 | 3.147 |
-| 42,000 | 0.05505 | 3.157 | 3.150 |
-| 43,000 | 0.05636 | 3.132 | 3.141 |
+| 54,000 | 0.07078 | 3.134 | 3.134 |
+| 55,000 | 0.07209 | 3.089 | 3.112 |
+| 56,000 | 0.07340 | 3.110 | 3.108 |
+| 57,000 | 0.07471 | 3.111 | 3.106 |
+| 58,000 | 0.07602 | 3.092 | 3.099 |
+| 59,000 | 0.07733 | 3.083 | 3.098 |
 
-Over steps 38,000–43,000 the raw loss moved from **3.140 to 3.132** (−0.007)
-and the smoothed loss from **3.140 to 3.141** (+0.001); the minimum was
-**3.100**. The last 5k is essentially flat — the loss has plateaued around
-3.13–3.17. Gradient norm remains stable (~0.45–0.47).
+Over steps 54,000–59,000 the raw loss fell from **3.134 to 3.083** (−0.051)
+and the smoothed loss from **3.134 to 3.098** (−0.036); the minimum was
+**3.068**. The loss is trending down again after the plateau, though still
+slow and noisy.
 
-The learning rate is still near peak (~3e-4) under the 763k-step cosine
-schedule. If the plateau persists, consider a shorter decay schedule,
-validation-based checkpoint selection, or additional loops/data.
+The cosine LR is still ~2.96e-4 (half-peak at step ~382k), so the decay is not
+yet material. A shorter decay schedule would make the LR drop sooner and may
+accelerate the current downward trend.
 
 The x-axis is the Trainer `epoch` field. Regenerate both plots from the
 latest checkpoint with:
