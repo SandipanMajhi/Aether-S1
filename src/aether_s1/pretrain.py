@@ -97,8 +97,10 @@ def prepare_config(tokenizer, base_config=None):
     return config
 
 
-def build_model(config):
-    model = SlimL2ForCausalLM(config)
+def build_model(config, model_cls=None):
+    if model_cls is None:
+        model_cls = SlimL2ForCausalLM
+    model = model_cls(config)
     model = model.to(dtype=torch.bfloat16)
     model.config.use_cache = False
 
@@ -120,7 +122,7 @@ def load_train_dataset(data_path, shuffle_buffer_size, seed):
     return dataset, files
 
 
-def main(base_config=None, default_output_dir=None):
+def main(base_config=None, default_output_dir=None, model_cls=None):
     parser = HfArgumentParser(PretrainArguments)
     (args,) = parser.parse_args_into_dataclasses()
 
@@ -137,7 +139,7 @@ def main(base_config=None, default_output_dir=None):
 
     tokenizer = build_tokenizer(args.tokenizer_path)
     config = prepare_config(tokenizer, base_config)
-    model = build_model(config)
+    model = build_model(config, model_cls)
     dataset, files = load_train_dataset(
         args.data_path, args.shuffle_buffer_size, args.seed
     )

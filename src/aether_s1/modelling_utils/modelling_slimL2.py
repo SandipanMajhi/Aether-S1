@@ -1463,6 +1463,7 @@ class SlimLoopedLinearModel(SlimPreTrainedModel):
 
         ###################### Looped Config #######################
         ############################################################
+        self.gate_norm = SlimRMSNorm(config.hidden_size)
         self.prelude = config.looped_linear_config["prelude_layers"]
         self.looped = config.looped_linear_config["looped_layers"]
         self.generation = config.looped_linear_config["generation_layers"]
@@ -1552,7 +1553,10 @@ class SlimLoopedLinearModel(SlimPreTrainedModel):
 
         return hidden_states, block_residual
 
-
+    def gated_residual(self, x : torch.Tensor):
+        x = self.gate_norm(x)
+        gate = F.silu(x)
+        return x * gate
 
     @check_model_inputs
     def forward(
@@ -1620,9 +1624,39 @@ class SlimLoopedLinearModel(SlimPreTrainedModel):
             hidden_states, prelude_idx, block_residual=block_residual, **run)
 
         # 2. Looped block: num_loops passes over the same layers.
+        previous_loop_states = None
         for _ in range(self.num_loops):
-            hidden_states, block_residual = self._run_layer(
-                hidden_states, looped_idx, block_residual=block_residual, **run)
+            current_loop_states = {}
+            for idx in looped_idx:
+                decoder_layer = self.layers[idx]
+                layer_mask = linear_attn_mask if decoder_layer.is_linear_attn else causal_mask
+
+                if self.use_attn_residuals:
+                    hidden_states, block_residual = decoder_layer(
+                        hidden_states,
+                        attention_mask=layer_mask,
+                        past_key_values=past_key_values,
+                        cache_position=cache_position,
+                        block_residual=block_residual,
+                        **kwargs,
+                    )
+                else:
+                    hidden_states = decoder_layer(
+                        hidden_states,
+                        attention_mask=layer_mask,
+                        past_key_values=past_key_values,
+                        cache_position=cache_position,
+                        **kwargs,
+                    )
+
+                if previous_loop_states is not None:
+                    hidden_states = hidden_states + self.gated_residual(
+                        previous_loop_states[idx]
+                    )
+
+                current_loop_states[idx] = hidden_states
+
+            previous_loop_states = current_loop_states
 
         # 3. Generation: Once.
         hidden_states, block_residual = self._run_layer(
